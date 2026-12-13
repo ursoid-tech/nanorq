@@ -30,26 +30,27 @@ static void precode_matrix_make_LDPC2(u32_vec *A, u32 W, u32 S, u32 P) {
   }
 }
 
-void precode_matrix_make_HDPC(params *P, pc *W) {
-  u32 m = P->H, n = P->Kprime + P->S, col = n - 1;
-
-  if (m == 0)
+void precode_matrix_make_HDPC(params *P, u8_vec *HDPC) {
+  if (!P || !HDPC || P->H == 0)
     return;
-  assert(n > 0);
+  u32 m = P->H, n = P->Kprime + P->S;
+  if (m < 2 || n == 0 || !HDPC->a || HDPC->s < n || HDPC->m / HDPC->s < m)
+    return;
+  u32 col = n - 1;
 
   for (u32 row = 0; row < m; row++)
-    uv_E(W->HDPC, row, col) = OCT_EXP[row];
+    uv_E(*HDPC, row, col) = OCT_EXP[row];
 
   while (col > 0) {
     col--;
     for (u32 row = 0; row < m; row++) {
-      u8 v = uv_E(W->HDPC, row, col + 1);
-      uv_E(W->HDPC, row, col) = (u8)((v << 1) ^ ((v & 0x80U) ? 0x1dU : 0U));
+      u8 v = uv_E(*HDPC, row, col + 1);
+      uv_E(*HDPC, row, col) = (u8)((v << 1) ^ ((v & 0x80U) ? 0x1dU : 0U));
     }
     u32 b1 = rnd_get(col + 1, 6, m);
     u32 b2 = (b1 + rnd_get(col + 1, 7, m - 1) + 1) % m;
-    uv_E(W->HDPC, b1, col) ^= 1;
-    uv_E(W->HDPC, b2, col) ^= 1;
+    uv_E(*HDPC, b1, col) ^= 1;
+    uv_E(*HDPC, b2, col) ^= 1;
   }
 }
 
@@ -249,40 +250,83 @@ static void hf_axpy(pc *W, u32 i, u32 j, u8 beta) {
   }
 }
 
+/* fill UL and record HDPC ops via G_HDPC = MT * GAMMA */
 static void precode_matrix_fill_HDPC(params *P, pc *W) {
-  precode_matrix_make_HDPC(P, W);
-  for (u32 row = 0; row < P->H; row++) {
-    for (u32 col = 0; col < W->u - P->H; col++)
-      uv_E(W->UL, row, col) = uv_E(W->HDPC, row, uv_A(W->c, P->L - W->u + col));
-    uv_E(W->UL, row, row + W->u - P->H) = 1; /* init I_H */
+  u32 m = P->H, n = P->Kprime + P->S, s0 = P->S, wi = W->i;
+  for (u32 h = 0; h < m; h++) {
+    uv_A(W->F.type, s0 + h) = 1;
+    uv_A(W->F.rowmap, s0 + h) = h;
   }
-  for (u32 row = P->S; row < P->S + P->H; row++) {
-    uv_A(W->F.type, row) = 1;
-    uv_A(W->F.rowmap, row) = row - P->S;
-  }
-  W->F.used = P->H;
-  W->F.max = 2 * P->H;
+  W->F.used = m;
+  W->F.max = 2 * m;
 
+  void (*scal)(u8 *, u8, unsigned) = nanorq_oblas.scal;
+  void (*axpy)(u8 *, u8 *, u8, unsigned) = nanorq_oblas.axpy;
   void (*axpyb32)(u8 *, u32 *, u8, unsigned) = nanorq_oblas.axpyb32;
   void (*on_op)(void *, u32, u32, u8) = W->cb.on_op;
-  void *op_arg = W->cb.on_op_arg;
-  bool emit_ops = (on_op != precode_matrix_on_op);
-  u32 u_s = W->U.s;
-  u32 ul_s = W->UL.s;
+  void *arg = W->cb.on_op_arg;
+  u32 *ci = W->ci.a, *d = W->d.a, *ubase = W->U.a;
+  u32 u_s = W->U.s, ul_s = W->UL.s, col = 0;
+  u8 *ul = W->UL.a, *acc = ul + (size_t)m * ul_s;
 
-  for (u32 row = 0; row < W->i; row++) {
-    u32 crow = uv_A(W->c, row), drow = uv_A(W->d, row);
-    u32 *ubits = W->U.a + (size_t)drow * u_s;
-    for (u32 h = 0, del_row = W->rows - P->H; h < P->H; h++, del_row++) {
-      u8 beta = uv_E(W->HDPC, h, crow);
-      if (beta) {
-        u32 tdrow = uv_A(W->d, del_row);
-        u8 *ul_dst = W->UL.a + (size_t)uv_A(W->F.rowmap, tdrow) * ul_s;
-        axpyb32(ul_dst, ubits, beta, ul_s);
-        if (emit_ops)
-          on_op(op_arg, tdrow, drow, beta);
-      }
+  for (; col + 1 < n && ci[col] >= wi; col++) {
+    acc[ci[col] - wi] ^= 1;
+    u32 b1 = rnd_get(col + 1, 6, m);
+    u32 b2 = (b1 + rnd_get(col + 1, 7, m - 1) + 1) % m;
+    axpy(ul + (size_t)b1 * ul_s, acc, 1, ul_s);
+    axpy(ul + (size_t)b2 * ul_s, acc, 1, ul_s);
+    scal(acc, 2, ul_s);
+  }
+
+  bool active = (col + 1 < n);
+  for (; col + 1 < n; col++) {
+    u32 piv = ci[col];
+    if (piv < wi) {
+      u32 drow = d[piv];
+      axpyb32(acc, ubase + (size_t)drow * u_s, 1, ul_s);
+      on_op(arg, s0, drow, 1);
+    } else {
+      acc[piv - wi] ^= 1;
     }
+    u32 b1 = rnd_get(col + 1, 6, m);
+    u32 b2 = (b1 + rnd_get(col + 1, 7, m - 1) + 1) % m;
+    axpy(ul + (size_t)b1 * ul_s, acc, 1, ul_s);
+    axpy(ul + (size_t)b2 * ul_s, acc, 1, ul_s);
+    on_op(arg, s0 + (b1 ? b1 : b2), s0, 1);
+    if (b1 && b2)
+      on_op(arg, s0 + b2, s0, 1);
+    scal(acc, 2, ul_s);
+    on_op(arg, s0, 2, 0);
+  }
+
+  u32 piv = ci[col];
+  if (piv < wi) {
+    u32 drow = d[piv];
+    axpyb32(acc, ubase + (size_t)drow * u_s, 1, ul_s);
+    on_op(arg, s0, drow, 1);
+    active = true;
+  } else {
+    acc[piv - wi] ^= 1;
+  }
+
+  for (u32 h = 0; h < m; h++) {
+    axpy(ul + (size_t)h * ul_s, acc, OCT_EXP[h], ul_s);
+    ul[(size_t)h * ul_s + W->u - m + h] ^= 1; /* init I_H */
+  }
+  /* re-zero borrowed UL row H; hf_axpy->bm_fill assumes unused rows are zero */
+  memset(acc, 0, ul_s);
+
+  /* last MT column has alpha^h; zero-sum earlier columns recover row 0 */
+  if (active) {
+    u8 sum = 1;
+    for (u32 h = 1; h < m; h++) {
+      u8 beta = OCT_EXP[h];
+      on_op(arg, s0 + h, s0, beta);
+      sum ^= beta;
+    }
+    on_op(arg, s0, sum, 0);
+    for (u32 h = 1; h < m; h++)
+      on_op(arg, s0, s0 + h, 1);
   }
 }
 
@@ -338,16 +382,18 @@ static int precode_matrix_solve_gf256(params *P, pc *W) {
       TMPSWAP(u32, uv_A(W->d, row), uv_A(W->d, nzrow));
       TMPSWAP(u32, uv_A(W->di, rval), uv_A(W->di, nzval));
     }
+    u32 drow = uv_A(W->d, row);
     if (beta > 1) {
-      hf_scal(W, uv_A(W->d, row), OCT_INV[beta]);
-      W->cb.on_op(W->cb.on_op_arg, uv_A(W->d, row), OCT_INV[beta], 0);
+      hf_scal(W, drow, OCT_INV[beta]);
+      W->cb.on_op(W->cb.on_op_arg, drow, OCT_INV[beta], 0);
     }
     for (u32 del_row = row + 1; del_row < W->rows; del_row++) {
-      beta = hf_at(W, uv_A(W->d, del_row), col);
+      u32 ddrow = uv_A(W->d, del_row);
+      beta = hf_at(W, ddrow, col);
       if (beta == 0)
         continue;
-      hf_axpy(W, uv_A(W->d, del_row), uv_A(W->d, row), beta);
-      W->cb.on_op(W->cb.on_op_arg, uv_A(W->d, del_row), uv_A(W->d, row), beta);
+      hf_axpy(W, ddrow, drow, beta);
+      W->cb.on_op(W->cb.on_op_arg, ddrow, drow, beta);
     }
   }
   return row;

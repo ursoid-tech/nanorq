@@ -13,7 +13,7 @@ sub run_schedgen {
 
 subtest "schedules" => sub {
     my @ks = (10, 50, 100, 500, 1000);
-    my @lens = (394, 1377, 2259, 11222, 22172);
+    my @lens = (349, 1060, 1704, 8224, 16285);
     foreach (@ks) {
         my $expected = md5_file("@{[ASSETS_DIR]}/schedules/K_$_.txt");
         my $resp = run_schedgen($_);

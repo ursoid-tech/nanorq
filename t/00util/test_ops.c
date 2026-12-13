@@ -184,6 +184,26 @@ static void canonical_replay(void) {
   for (u32 esi = 0; esi < K; esi++)
     nanorq_core_place_symbol(&f.rq, d, STRIDE, esi, src[esi], STRIDE);
   ops_run(&f.rq, d, STRIDE, &f.schedule);
+
+  /* verify [G_HDPC | I_H] * C = 0 against explicit HDPC matrix */
+  u32 cols = f.rq.P.Kprime + f.rq.P.S, h_len = f.rq.P.H * cols;
+  uint8_t hdpc_buf[1024];
+  u8_vec empty = {0}, short_hdpc = {.a = hdpc_buf, .m = h_len - 1, .s = cols};
+  precode_matrix_make_HDPC(&f.rq.P, NULL);
+  precode_matrix_make_HDPC(&f.rq.P, &empty);
+  precode_matrix_make_HDPC(&f.rq.P, &short_hdpc);
+  u8_vec hdpc = {.a = hdpc_buf, .n = h_len, .m = sizeof(hdpc_buf), .s = cols};
+  precode_matrix_make_HDPC(&f.rq.P, &hdpc);
+  for (u32 h = 0; h < f.rq.P.H; h++) {
+    memset(output, 0, sizeof(output));
+    for (u32 col = 0; col < cols; col++) {
+      u8 coef = uv_E(hdpc, h, col);
+      for (u32 byte = 0; byte < STRIDE; byte++)
+        output[byte] ^= multiply(coef, d[(size_t)col * STRIDE + byte]);
+    }
+    CHECK(memcmp(output, d + (size_t)(cols + h) * STRIDE, STRIDE) == 0,
+          "intermediate symbols satisfy HDPC equation");
+  }
   fixture_free(&f);
 
   nanorq_core other;
@@ -197,7 +217,8 @@ static void canonical_replay(void) {
         output[j] ^= d[(size_t)mix[i] * STRIDE + j];
     CHECK(memcmp(output, src[esi], STRIDE) == 0, "canonical intermediate rows");
     ops_mix(&f.rq, d, STRIDE, esi, output);
-    CHECK(memcmp(output, src[esi], STRIDE) == 0, "mix after prepare arena freed");
+    CHECK(memcmp(output, src[esi], STRIDE) == 0,
+          "mix after prepare arena freed");
     ops_mix(&other, d, STRIDE, esi, output);
     CHECK(memcmp(output, src[esi], STRIDE) == 0, "mix with a fresh core");
   }
