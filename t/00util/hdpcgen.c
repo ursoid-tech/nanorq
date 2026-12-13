@@ -5,12 +5,12 @@
 
 #include <precode.h>
 
-void hdpc_matrix_print(params *P, pc *W, FILE *stream) {
+void hdpc_matrix_print(params *P, u8_vec *HDPC, FILE *stream) {
   u32 m = P->H, n = P->Kprime + P->S;
   fprintf(stream, "HDPC[%ux%u]\n", m, n);
   for (u32 row = 0; row < m; row++) {
     for (u32 col = 0; col < n; col++)
-      fprintf(stream, "%02x", uv_E(W->HDPC, row, col));
+      fprintf(stream, "%02x", uv_E(*HDPC, row, col));
     fprintf(stream, "\n");
   }
   fflush(stream);
@@ -30,15 +30,14 @@ int main(int argc, char *argv[]) {
   }
 
   params P = params_init(K);
-  pc W = {};
+  u32 n = P.Kprime + P.S, tmp = P.H * n;
+  u8 *hdpc_base = (u8 *)malloc(tmp);
+  if (!hdpc_base)
+    return -1;
+  u8_vec HDPC = {.a = hdpc_base, .n = tmp, .m = tmp, .s = n};
 
-  u32 mem = PAD(P.H * (P.Kprime + P.S)) + 32;
-  u32 tmp = P.H * (P.Kprime + P.S);
-  u8 hdpc_base[mem];
-  arena a = {hdpc_base, hdpc_base + mem};
-  u8_vec_init(&W.HDPC, &a, tmp, tmp, P.Kprime + P.S);
-
-  precode_matrix_make_HDPC(&P, &W);
-  hdpc_matrix_print(&P, &W, stdout);
+  precode_matrix_make_HDPC(&P, &HDPC);
+  hdpc_matrix_print(&P, &HDPC, stdout);
+  free(hdpc_base);
   return 0;
 }

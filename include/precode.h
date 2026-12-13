@@ -37,7 +37,6 @@ typedef struct _pc {
   u32_vec di;  /* inverse map of d */
   u32_vec U;   /* dense gf2 mat */
   u8_vec UL;   /* dense gf256 mat */
-  u8_vec HDPC; /* dense hdpc mat */
 
   field_map F; /* map between gf2/gf256 rows */
 
@@ -55,7 +54,7 @@ typedef struct _pc {
 void precode_matrix_gen(params *P, pc *W);
 bool precode_matrix_prepare(params *P, pc *W);
 int precode_matrix_invert(params *P, pc *W);
-void precode_matrix_make_HDPC(params *P, pc *W);
+void precode_matrix_make_HDPC(params *P, u8_vec *HDPC);
 void precode_matrix_on_op(void *arg, u32 i, u32 j, u8 u);
 u32 precode_matrix_choose(void *arg, pc *W, u32 V0, u32 Vrows, u32 Srows,
                           u32 Vcols);

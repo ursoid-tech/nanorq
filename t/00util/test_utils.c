@@ -368,7 +368,8 @@ static void test_h0_gf2_mode(void) {
     assert(d_dec);
 
     if (K == 9) {
-      precode_matrix_make_HDPC(&dec.P, &dec.W);
+      u8_vec empty_hdpc = {0};
+      precode_matrix_make_HDPC(&dec.P, &empty_hdpc);
       /* A duplicate source equation leaves the block one pivot short. */
       nanorq_core_replace_symbol(&dec, 0, 1);
       assert(nanorq_core_patch_matrix(&dec));

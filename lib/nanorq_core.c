@@ -285,17 +285,10 @@ static size_t calculate_work_memory(nanorq_core *rq, u32 max_u) {
     /* UL */
     if (!add_padded_bytes(&mem, 2U * P->H, (size_t)u_stride * 32, 1))
       return 0;
-    /* HDPC */
-    if (!add_padded_bytes(&mem, P->H, (P->Kprime + P->S + 31U) & ~31U, 1))
-      return 0;
-    /* add w->a to bump allocator */
-    if (!add_padded_bytes(&mem, P->Kprime + P->S, 1, 1))
-      return 0;
-  } else {
-    /* initial arena alignment slack */
-    if (!add_bytes(&mem, 1, get_align_size()))
-      return 0;
   }
+  /* initial arena alignment slack */
+  if (!add_bytes(&mem, 1, get_align_size()))
+    return 0;
   return (size_t)mem;
 }
 
@@ -334,14 +327,8 @@ static bool assign_work_memory(nanorq_core *rq, u8 *mem, size_t len) {
     tmp = 2 * P->H * u_aligned;
     if (!u8_vec_init(&W->UL, a, tmp, tmp, u_aligned))
       return false;
-
-    u32 k_aligned = (P->Kprime + P->S + 31) & ~31;
-    tmp = P->H * k_aligned;
-    if (!u8_vec_init(&W->HDPC, a, tmp, tmp, k_aligned))
-      return false;
   } else {
     W->UL = (u8_vec){0};
-    W->HDPC = (u8_vec){0};
   }
   return true;
 }
