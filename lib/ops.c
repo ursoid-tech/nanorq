@@ -23,8 +23,8 @@ void ops_push(void *arg, u32 i, u32 j, u8 u) {
 }
 
 bool ops_run_pivoted(uint8_t *D, uint32_t stride, schedule *S) {
-  if (!D || stride == 0 || !S || !S->ops.a || S->cpidx != 2 ||
-      S->overflowed || S->cp[0] > S->cp[1] || S->cp[1] > S->ops.n)
+  if (!D || stride == 0 || !S || !S->ops.a || S->cpidx != 2 || S->overflowed ||
+      S->cp[0] > S->cp[1] || S->cp[1] > S->ops.n)
     return false;
   nanorq_core_init();
   void (*row_ops)(u8 *, unsigned, const struct oblas_row_op *, size_t, int) =
@@ -124,9 +124,10 @@ void ops_mix_pivoted(nanorq_core *rq, uint8_t *D, uint32_t stride, u32 esi,
 
 size_t ops_estimate_schedule_bytes(uint32_t K) {
   /* allocate 40 * k + 1000 to conservatively bound schedule length. */
-  if ((size_t)K > (SIZE_MAX - 1000) / 40)
+  size_t k = K;
+  if (k > (SIZE_MAX - 1000) / 40)
     return 0;
-  size_t estimated_ops = 40 * (size_t)K + 1000;
+  size_t estimated_ops = 40 * k + 1000;
   if (estimated_ops > SIZE_MAX / sizeof(sched_op))
     return 0;
   return estimated_ops * sizeof(sched_op);

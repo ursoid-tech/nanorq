@@ -179,7 +179,7 @@ static bool assign_prepare_memory(nanorq_core *rq, u8 *mem, size_t len) {
   for (u32 i = 0; i < P->S; i++)
     if (!u32_vec_reserve(&W->A[i], a, snz))
       return false;
-  for (u32 i = P->S + P->H, esi = 0; i < W->rows; i++, esi++)
+  for (u32 i = P->S + P->H; i < W->rows; i++)
     if (!u32_vec_reserve(&W->A[i], a, GENC_MAX))
       return false;
 
